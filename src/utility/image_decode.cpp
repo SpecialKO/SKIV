@@ -4105,6 +4105,39 @@ _DecodeImage (image_s& image, const SKIV_DecodeRequest& request, std::vector <Im
           }
       }
 
+      // HDR of fewer bits (8-bpc JPEGs: as SKIV writes them, and as Chromium shows them), by their ICC profile: PQ or HLG
+      //   by its cicp tag, or HDR10 by its name (see _IsHDR10ColorSource). Taken as SDR before, of the profile's colors
+      //     (whose tone mapping made them dim).
+      else if (! image.is_hdr && image.bpc < 16 && DirectX::FormatDataType (meta.format) == DirectX::FORMAT_TYPE_UNORM)
+      {
+        uint8_t hdrPrimaries = 0;
+        bool    hdrHLG       = false;
+
+        bool hdr =
+          _HDRTransfer (image.color_source, hdrPrimaries, hdrHLG);
+
+        if (! hdr && _IsHDR10ColorSource (image.color_source))
+        {
+          hdr          = true;
+          hdrPrimaries = 9; // Rec. 2020
+          hdrHLG       = false;
+        }
+
+        DirectX::ScratchImage scrgb;
+
+        if (hdr && _HDRToScRGB (*img.GetImage (0, 0, 0), hdrPrimaries, hdrHLG, scrgb))
+        {
+          std::swap (img, scrgb);
+
+          meta.format            = DXGI_FORMAT_R16G16B16A16_FLOAT;
+          image.is_hdr           = true;
+          image.light_info.isHDR = true;
+          converted              = true;
+
+          PLOG_INFO << "[Image Processing] HDR image of " << image.bpc << " bpc detected (" << _DescribeColorSource (image.color_source) << ")";
+        }
+      }
+
       if (image.is_hdr && (image_sig->mime_type == L"image/vnd.ms-photo" ||
                            image_sig->mime_type == L"image/avif"))
       {

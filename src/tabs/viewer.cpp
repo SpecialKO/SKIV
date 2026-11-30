@@ -129,6 +129,8 @@ const std::initializer_list<FileSignature> supported_hdr_encode_formats =
   FileSignature { L"image/jxl",                 { L".jxl"  },          { 0xFF, 0x0A } },
   FileSignature { L"image/avif",                { L".avif" },          { 0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66 },   // ftypavif
                                                                        { 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF } }, // ?? ?? ?? ?? 66 74 79 70 61 76 69 66
+  FileSignature { L"image/jpeg",                { L".jpg", L".jpeg" }, { 0xFF, 0xD8, 0x00, 0x00 },   // 8-bpc HDR10 with an ICC profile (Discord / Chromium)
+                                                                       { 0xFF, 0xFF, 0x00, 0x00 } },
 //FileSignature { L"image/vnd-ms.dds",          { L".dds"  },          { 0x44, 0x44, 0x53, 0x20 } },
 };
 

@@ -3021,6 +3021,155 @@ SKIV_Image_LoadUltraHDR (DirectX::ScratchImage& image, void* data, int size)
 
 void sk_avif_add_icc_to_image (avifImage* img);
 
+extern const uint8_t SK_ICC_RGB_D65_202_Rel_PeQ [4344];
+
+// Puts an ICC profile in a JPEG, as APP2 segments of "ICC_PROFILE" (ICC.1, Annex B.4): split across as many as it
+//   takes (up to 65,519 bytes in each), after the SOI and the APP0 (JFIF) and APP1 (Exif) segments
+static bool
+SKIV_JPEG_InsertICCProfile (std::vector <uint8_t>& jpeg, const uint8_t* icc, size_t icc_size)
+{
+  if (jpeg.size () < 4 || jpeg [0] != 0xFF || jpeg [1] != 0xD8)
+    return false;
+
+  size_t pos = 2;
+
+  while (pos + 4 <= jpeg.size () && jpeg [pos] == 0xFF && (jpeg [pos + 1] == 0xE0 ||
+                                                           jpeg [pos + 1] == 0xE1))
+  {
+    const size_t len = // Big endian, and counting its own two bytes
+      (static_cast <size_t> (jpeg [pos + 2]) << 8) | jpeg [pos + 3];
+
+    if (len < 2 || pos + 2 + len > jpeg.size ())
+      return false;
+
+    pos += 2 + len;
+  }
+
+  static constexpr char   signature []   = "ICC_PROFILE";                // With its nul
+  static constexpr size_t header_size    = sizeof (signature) + 2;       // And the chunk's number and the count of chunks
+  static constexpr size_t max_chunk_size = 0xFFFF - 2 - header_size;
+
+  const size_t chunks =
+    (icc_size + max_chunk_size - 1) / max_chunk_size;
+
+  if (chunks == 0 || chunks > 255)
+    return false;
+
+  std::vector <uint8_t> segments;
+  segments.reserve (icc_size + chunks * (4 + header_size));
+
+  for (size_t i = 0; i < chunks; ++i)
+  {
+    const size_t offset = i * max_chunk_size;
+    const size_t size   = std::min (max_chunk_size, icc_size - offset);
+    const size_t len    = 2 + header_size + size;
+
+    segments.push_back (0xFF);
+    segments.push_back (0xE2); // APP2
+    segments.push_back (static_cast <uint8_t> (len >> 8));
+    segments.push_back (static_cast <uint8_t> (len & 0xFF));
+    segments.insert    (segments.end (), signature, signature + sizeof (signature));
+    segments.push_back (static_cast <uint8_t> (i + 1)); // Numbered from 1
+    segments.push_back (static_cast <uint8_t> (chunks));
+    segments.insert    (segments.end (), icc + offset, icc + offset + size);
+  }
+
+  jpeg.insert (jpeg.begin () + pos, segments.begin (), segments.end ());
+
+  return true;
+}
+
+// An HDR JPEG: 8-bpc HDR10 (Rec. 2020, PQ) with the ICC profile of Discord compatible HDR PNGs, which describes it as
+//   such (in its cicp tag) to Chromium and Discord. JPEG itself cannot say so, so other viewers show it washed out.
+static HRESULT
+SKIV_HDR_SaveJPEGToDisk (const DirectX::Image& image, const wchar_t* wszFileName)
+{
+  using namespace DirectX;
+
+  ScratchImage                      hdr10_img;
+  HRESULT hr = hdr10_img.Initialize2D (DXGI_FORMAT_R8G8B8A8_UNORM, image.width, image.height, 1, 1);
+
+  if (FAILED (hr))
+    return hr;
+
+  uint8_t*     pixels_out   = hdr10_img.GetPixels ();
+  const size_t row_pitch    = hdr10_img.GetImages ()->rowPitch;
+  const bool   already_pq   = (image.format == DXGI_FORMAT_R10G10B10A2_UNORM); // SKIV's HDR10 captures
+  const auto   pq_range_8bpc = XMVectorReplicate (255.0f);
+
+  hr =
+    EvaluateImage (image,
+    [&](const XMVECTOR* pixels, size_t width, size_t y)
+    {
+      uint8_t* out = pixels_out + y * row_pitch;
+
+      for (size_t j = 0; j < width; ++j)
+      {
+        XMVECTOR v = *pixels++;
+
+        // scRGB otherwise
+        if (! already_pq)
+          v = SKIV_Image_LinearToPQ (XMVectorMax (XMVector3Transform (v, c_scRGBtoBt2100), g_XMZero));
+
+        v =
+          XMVectorRound (XMVectorMultiply (XMVectorSaturate (v), pq_range_8bpc));
+
+        *out++ = static_cast <uint8_t> (XMVectorGetX (v));
+        *out++ = static_cast <uint8_t> (XMVectorGetY (v));
+        *out++ = static_cast <uint8_t> (XMVectorGetZ (v));
+        *out++ = 255; // JPEG has no alpha
+      }
+    });
+
+  if (FAILED (hr))
+    return hr;
+
+  // Not sRGB: DirectXTex marks it as uncalibrated (Exif ColorSpace 0xFFFF), so the ICC profile is what describes it
+  Blob blob;
+  hr =
+    SaveToWICMemory (*hdr10_img.GetImages (), WIC_FLAGS_NONE, GetWICCodec (WIC_CODEC_JPEG), blob,
+                     &GUID_WICPixelFormat24bppBGR, [](IPropertyBag2* props)
+    {
+      if (props == nullptr)
+        return;
+
+      // Highest quality, and no chroma subsampling (PQ has few enough steps in 8-bpc as it is)
+      PROPBAG2 opt  = { .pstrName = L"ImageQuality" };
+      VARIANT  var  = { VT_R4,0,0,0, { .fltVal = 1.0f } };
+
+      PROPBAG2 opt2 = { .pstrName = L"JpegYCrCbSubsampling" };
+      VARIANT  var2 = { VT_UI1,0,0,0, { .bVal = WICJpegYCrCbSubsampling444 } };
+
+      props->Write (1, &opt,  &var);
+      props->Write (1, &opt2, &var2);
+    });
+
+  if (FAILED (hr))
+    return hr;
+
+  std::vector <uint8_t> jpeg (blob.GetBufferPointer (),
+                              blob.GetBufferPointer () + blob.GetBufferSize ());
+
+  if (! SKIV_JPEG_InsertICCProfile (jpeg, SK_ICC_RGB_D65_202_Rel_PeQ, sizeof (SK_ICC_RGB_D65_202_Rel_PeQ)))
+  {
+    PLOG_ERROR << "Could not add the ICC profile to the HDR JPEG";
+    return E_FAIL;
+  }
+
+  FILE* fJPEG =
+    _wfopen (wszFileName, L"wb");
+
+  if (fJPEG == nullptr)
+    return E_ACCESSDENIED;
+
+  const bool written =
+    (fwrite (jpeg.data (), 1, jpeg.size (), fJPEG) == jpeg.size ());
+
+  fclose (fJPEG);
+
+  return written ? S_OK : E_FAIL;
+}
+
 HRESULT
 SKIV_Image_SaveToDisk_HDR (const DirectX::Image& image, const wchar_t* wszFileName)
 {
@@ -3091,6 +3240,13 @@ SKIV_Image_SaveToDisk_HDR (const DirectX::Image& image, const wchar_t* wszFileNa
     {
       return S_OK;
     }
+  }
+
+  else if (StrStrIW (wszExtension, L"jpg") ||
+           StrStrIW (wszExtension, L"jpeg"))
+  {
+    return
+      SKIV_HDR_SaveJPEGToDisk (image, wszImplicitFileName);
   }
 
   else if (StrStrIW (wszExtension, L"png"))
@@ -3665,6 +3821,8 @@ SKIV_Image_SaveToDisk_HDR (const DirectX::Image& image, const wchar_t* wszFileNa
         encoder->codecChoice     = AVIF_CODEC_CHOICE_AUTO;
         encoder->speed           = _registry.avif.speed;
 
+        // The ICC profile of Discord compatible HDR PNGs (libavif writes it as a 'colr' box of type 'prof',
+        //   next to the 'nclx' one that describes the image as HDR10 on its own)
         sk_avif_add_icc_to_image                       (avif_image);
         addResult    = SK_avifEncoderAddImage (encoder, avif_image, 1, AVIF_ADD_IMAGE_FLAG_SINGLE);
         encodeResult = SK_avifEncoderFinish   (encoder, &avifOutput);
@@ -4470,13 +4628,9 @@ isAVIFEncoderAvailable (void)
   return init;
 }
 
-void sk_avif_add_icc_to_image (avifImage* img)
-{
-  if (! SK_avifImageSetProfileICC)
-    return;
-
-  // Array size is 4344
-  static const uint8_t RGB_D65_202_Rel_PeQ []  = {
+// The ICC profile of Discord compatible HDR PNGs (their iCCP chunk's, uncompressed), courtesy of ledoge:
+//   https://github.com/ledoge/jxr_to_png
+extern const uint8_t SK_ICC_RGB_D65_202_Rel_PeQ [4344] = {
     0x00, 0x00, 0x10, 0xf8, 0x6a, 0x78, 0x6c, 0x20, 0x04, 0x40, 0x00, 0x00, 0x6d, 0x6e, 0x74, 0x72,
     0x52, 0x47, 0x42, 0x20, 0x4c, 0x61, 0x62, 0x20, 0x07, 0xe3, 0x00, 0x0c, 0x00, 0x01, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x61, 0x63, 0x73, 0x70, 0x41, 0x50, 0x50, 0x4c, 0x00, 0x00, 0x00, 0x00,
@@ -4751,9 +4905,14 @@ void sk_avif_add_icc_to_image (avifImage* img)
     0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00
   };
 
+void sk_avif_add_icc_to_image (avifImage* img)
+{
+  if (! SK_avifImageSetProfileICC)
+    return;
+
   SK_avifImageSetProfileICC ( img,
-            RGB_D65_202_Rel_PeQ,
-    sizeof (RGB_D65_202_Rel_PeQ) );
+            SK_ICC_RGB_D65_202_Rel_PeQ,
+    sizeof (SK_ICC_RGB_D65_202_Rel_PeQ) );
 }
 
 

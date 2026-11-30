@@ -28,6 +28,8 @@
      screen captures, including the window's title and process name.
  + Added a Discord Compatibility option, so that Discord shows thumbnails
      of HDR PNGs in HDR.
+ + HDR images can be saved as JPEG: 8-bpc HDR10, with the ICC profile of
+     Discord compatible HDR PNGs (in an APP2 segment) describing it.
  + Improved copying and pasting, including pasting images from browsers.
  + Added SDR AVIF decoding and encoding.
  + Improved support for Photoshop documents (.psd).
