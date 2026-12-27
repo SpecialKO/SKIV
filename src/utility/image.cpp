@@ -156,7 +156,7 @@ SKIV_Image_ICtCptoRec709 (DirectX::XMVECTOR N)
     XMVector3Transform (ret, c_fromXYZto709);
 };
 
-static uint32_t
+uint32_t
 png_crc32 (const void* typeless_data, size_t offset, size_t len, uint32_t crc)
 {
   auto data =
@@ -193,7 +193,7 @@ png_crc32 (const void* typeless_data, size_t offset, size_t len, uint32_t crc)
       png_crc_table [(c ^ data [k]) & 255] ^
                     ((c >> 8)       & 0xFFFFFF);
   }
-
+  
   return
     (c ^ 0xffffffff);
 }
@@ -220,10 +220,16 @@ constexpr uint8_t PNG_COMPRESSION_TYPE_BASE = 0; /* Deflate method 8, 32K window
 # define SK_PNG_GetUint32(x)                    _byteswap_ulong (x)
 # define SK_PNG_SetUint32(x,y)              x = _byteswap_ulong (y)
 # define SK_PNG_DeclareUint32(x,y) uint32_t x = SK_PNG_SetUint32((x),(y))
+# define SK_PNG_GetUint16(x)                    _byteswap_ushort (x)
+# define SK_PNG_SetUint16(x,y)              x = _byteswap_ushort (y)
+# define SK_PNG_DeclareUint16(x,y) uint32_t x = SK_PNG_SetUint16((x),(y))
 #else
 # define SK_PNG_GetUint32(x)                    (x)
 # define SK_PNG_SetUint32(x,y)              x = (y)
 # define SK_PNG_DeclareUint32(x,y) uint32_t x = SK_PNG_SetUint32((x),(y))
+# define SK_PNG_GetUint16(x)                    (x)
+# define SK_PNG_SetUint16(x,y)              x = (y)
+# define SK_PNG_DeclareUint16(x,y) uint32_t x = SK_PNG_SetUint16((x),(y))
 #endif
 
 struct SK_PNG_HDR_cHRM_Payload
@@ -248,17 +254,17 @@ struct SK_PNG_HDR_sBIT_Payload
 struct SK_PNG_HDR_mDCv_Payload
 {
   struct {
-    SK_PNG_DeclareUint32 (red_x,   35400); // 0.708 / 0.00002
-    SK_PNG_DeclareUint32 (red_y,   14600); // 0.292 / 0.00002
-    SK_PNG_DeclareUint32 (green_x,  8500); // 0.17  / 0.00002
-    SK_PNG_DeclareUint32 (green_y, 39850); // 0.797 / 0.00002
-    SK_PNG_DeclareUint32 (blue_x,   6550); // 0.131 / 0.00002
-    SK_PNG_DeclareUint32 (blue_y,   2300); // 0.046 / 0.00002
+    SK_PNG_DeclareUint16 (red_x,   35400); // 0.708 / 0.00002
+    SK_PNG_DeclareUint16 (red_y,   14600); // 0.292 / 0.00002
+    SK_PNG_DeclareUint16 (green_x,  8500); // 0.17  / 0.00002
+    SK_PNG_DeclareUint16 (green_y, 39850); // 0.797 / 0.00002
+    SK_PNG_DeclareUint16 (blue_x,   6550); // 0.131 / 0.00002
+    SK_PNG_DeclareUint16 (blue_y,   2300); // 0.046 / 0.00002
   } primaries;
 
   struct {
-    SK_PNG_DeclareUint32 (x, 15635); // 0.3127 / 0.00002
-    SK_PNG_DeclareUint32 (y, 16450); // 0.3290 / 0.00002
+    SK_PNG_DeclareUint16 (x, 15635); // 0.3127 / 0.00002
+    SK_PNG_DeclareUint16 (y, 16450); // 0.3290 / 0.00002
   } white_point;
 
   // The only real data we need to fill-in
@@ -907,25 +913,25 @@ SKIV_PNG_MakeHDR ( const wchar_t*        wszFilePath,
       SK_PNG_SetUint32 (mdcv_data.luminance.maximum,
         static_cast <uint32_t> (round (active_display.gamut.maxY / 0.0001f)));
 
-      SK_PNG_SetUint32 (mdcv_data.primaries.red_x,
-        static_cast <uint32_t> (round (active_display.gamut.xr / 0.00002)));
-      SK_PNG_SetUint32 (mdcv_data.primaries.red_y,
-        static_cast <uint32_t> (round (active_display.gamut.yr / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.primaries.red_x,
+        static_cast <uint16_t> (round (active_display.gamut.xr / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.primaries.red_y,
+        static_cast <uint16_t> (round (active_display.gamut.yr / 0.00002)));
 
-      SK_PNG_SetUint32 (mdcv_data.primaries.green_x,
-        static_cast <uint32_t> (round (active_display.gamut.xg / 0.00002)));
-      SK_PNG_SetUint32 (mdcv_data.primaries.green_y,
-        static_cast <uint32_t> (round (active_display.gamut.yg / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.primaries.green_x,
+        static_cast <uint16_t> (round (active_display.gamut.xg / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.primaries.green_y,
+        static_cast <uint16_t> (round (active_display.gamut.yg / 0.00002)));
 
-      SK_PNG_SetUint32 (mdcv_data.primaries.blue_x,
-        static_cast <uint32_t> (round (active_display.gamut.xb / 0.00002)));
-      SK_PNG_SetUint32 (mdcv_data.primaries.blue_y,
-        static_cast <uint32_t> (round (active_display.gamut.yb / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.primaries.blue_x,
+        static_cast <uint16_t> (round (active_display.gamut.xb / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.primaries.blue_y,
+        static_cast <uint16_t> (round (active_display.gamut.yb / 0.00002)));
 
-      SK_PNG_SetUint32 (mdcv_data.white_point.x,
-        static_cast <uint32_t> (round (active_display.gamut.Xw / 0.00002)));
-      SK_PNG_SetUint32 (mdcv_data.white_point.y,
-        static_cast <uint32_t> (round (active_display.gamut.Yw / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.white_point.x,
+        static_cast <uint16_t> (round (active_display.gamut.Xw / 0.00002)));
+      SK_PNG_SetUint16 (mdcv_data.white_point.y,
+        static_cast <uint16_t> (round (active_display.gamut.Yw / 0.00002)));
 #endif
 
       SK_PNG_Chunk clli_chunk = { sizeof (clli_data),               { 'c','L','L','I' }, &clli_data };
