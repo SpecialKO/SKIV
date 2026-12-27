@@ -2999,9 +2999,36 @@ SKIF_ImGui_MouseWheelScroll (SKIF_ImGuiAxis axis, const char* unique_id)
       g_autoScroll.active_instance = instance;
     }
 
-    if (g_autoScroll.active_instance == instance && ImGui::IsMousePosValid ( ))
+    float delta_x = 0.0f;
+    float delta_y = 0.0f;
+
+    // Use the left analog stick to pan images when not zooming (L2 pulled)
+    if (! ImGui::IsKeyDown (ImGuiKey_GamepadL2))
     {
-      ImVec2 delta = state.position - ImGui::GetMousePos ( );
+      delta_x =
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickLeft )->AnalogValue >    0.0f ?
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickLeft )->AnalogValue *  250.0f :
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickRight)->AnalogValue >    0.0f ?
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickRight)->AnalogValue * -250.0f : 0.0f;
+
+      delta_y =
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickUp  )->AnalogValue >    0.0f ?
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickUp  )->AnalogValue *  250.0f :
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickDown)->AnalogValue >    0.0f ?
+          ImGui::GetKeyData (ImGuiKey_GamepadLStickDown)->AnalogValue * -250.0f : 0.0f;
+
+      delta_y += ImGui::GetKeyData (ImGuiKey_GamepadDpadUp  )->Down ?  50.0f : 0.0f;
+      delta_y += ImGui::GetKeyData (ImGuiKey_GamepadDpadDown)->Down ? -50.0f : 0.0f;
+
+      delta_x += ImGui::GetKeyData (ImGuiKey_GamepadDpadLeft )->Down ?  50.0f : 0.0f;
+      delta_x += ImGui::GetKeyData (ImGuiKey_GamepadDpadRight)->Down ? -50.0f : 0.0f;
+    }
+
+    const bool bAutoScrollActive = g_autoScroll.active_instance == instance;
+
+    if ((bAutoScrollActive && ImGui::IsMousePosValid()) || delta_x != 0.0f || delta_y != 0.0f)
+    {
+      ImVec2 delta = ((bAutoScrollActive && ImGui::IsMousePosValid ()) ? state.position - ImGui::GetMousePos ( ) : ImVec2 (delta_x, delta_y));
 
       switch (axis)
       {
